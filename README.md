@@ -56,9 +56,12 @@ which has a test that fails when it is broken.
 | `ScreenRenderer.Render` | Frame buffers are **swapped, not cloned**; a steady-state frame allocates nothing for the grid. Every cell is written each frame, so a recycled buffer cannot show a stale cell. |
 
 The measuring protocol matters as much as the code. These paths are small enough that
-tier-0 JIT code and a busy machine can each hide - or invent - a 2x difference. Warm up
-past the tier-1 threshold (~40 calls), run the old and new variants **alternately** in
-separate processes, and compare medians; one A/B pair is not a measurement.
+tier-0 JIT code can hide - or invent - a 5x difference, and on .NET 11 tier-1 promotion
+waits for **wall-clock time (~100 ms of call counting), not a call count**: "warm up N
+times" inside a short-lived benchmark still measures instrumented tier-0 code. Compare
+steady state instead - run both variants with `DOTNET_TieredCompilation=0` (fully
+optimised from the first call), **alternately**, in separate processes, and compare
+medians. One A/B pair is not a measurement, and a single tier is not a result.
 
 ## URL Policy
 
