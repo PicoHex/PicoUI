@@ -35,10 +35,30 @@ dotnet add package PicoTui        # terminal UI apps
 
 ## AOT Contract
 
-All modules: `<IsAotCompatible>true</IsAotCompatible>` +
+All modules target **`net11.0`** (single target framework; PicoHex unifies on it) and
+declare `<IsAotCompatible>true</IsAotCompatible>` +
 `<IsTrimmable>true</IsTrimmable>` — zero reflection, zero expression trees,
 zero runtime code generation. `PicoHtmx` attribute bags are compile-time
 anonymous types only (see its design docs).
+
+## Performance
+
+The hot paths are written to a rule, not to a number: **a call that changes nothing must
+not allocate.** Machine-specific timings do not live here - they move with the CPU, the
+runtime and the load - so what follows are the invariants a change has to keep, each of
+which has a test that fails when it is broken.
+
+| Path | Invariant |
+|---|---|
+| `H.E` (text escaping) | A string containing none of `& < > "` is returned as the **same instance** - zero allocation. Escaping itself is one pass and one allocation, whatever the input. |
+| `Markdown.Parse` | An emphasis pair whose content holds no parser trigger (backslash, newline, backtick, `[`, `*`, `_`, `~`) builds its single `Text` child directly: no `List`, no `StringBuilder`, no recursion. The AST is byte-identical either way. |
+| `AnsiEncoder.EncodeLine` | One pass straight into the result buffer: no string per character (`Rune.TryEncodeToUtf16` into a stack span), no intermediate list per style change. |
+| `ScreenRenderer.Render` | Frame buffers are **swapped, not cloned**; a steady-state frame allocates nothing for the grid. Every cell is written each frame, so a recycled buffer cannot show a stale cell. |
+
+The measuring protocol matters as much as the code. These paths are small enough that
+tier-0 JIT code and a busy machine can each hide - or invent - a 2x difference. Warm up
+past the tier-1 threshold (~40 calls), run the old and new variants **alternately** in
+separate processes, and compare medians; one A/B pair is not a measurement.
 
 ## URL Policy
 
