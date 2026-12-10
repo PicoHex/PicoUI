@@ -7,7 +7,11 @@ namespace PicoMarkdown.Tests;
 /// These guards used to assert an absolute wall-clock budget (200 KB in under
 /// 500 ms), which measured the CI machine rather than the parser: on win-arm64 the
 /// same three inputs took 743/767/768 ms and went red while the net11.0 leg of the
-/// same job stayed green. What they assert now is what the fix actually established —
+/// same job stayed green. Two legs, one job, the same three inputs — the only
+/// difference was the runtime, so the runner decided the verdict. (The failing leg is
+/// gone: these projects target net11.0 only now, and that was the green one. What the
+/// comparison established is unchanged and is why no guard below reads a clock.)
+/// What they assert now is what the fix actually established —
 /// doubling the input doubles the cost (~2x, not ~4x) and the input costs about one
 /// ordinary scan of the same bytes instead of tens of them. See
 /// <see cref="ParseTiming"/> for the measurements and why they are machine

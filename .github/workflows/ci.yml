@@ -144,18 +144,23 @@ jobs:
       # the `-p:NuGetLockFilePath=obj/publish-graph.lock.json` redirection this file
       # used to carry — a workaround for a TRACKED lock — went with the tracked lock.
       #
-      # -f net10.0 is not decoration either: the projects multi-target
-      # net10.0;net11.0, and a publish that also takes `-r <rid>` must name ONE
-      # framework (there is no single RID graph for two of them). net10.0 is the
-      # TFM this repository ships and the one the smoke steps below run.
+      # -f net11.0 is now EXPLICIT rather than REQUIRED. When these projects
+      # multi-targeted, a publish that also took `-r <rid>` had to name one
+      # framework (there is no single RID graph for two of them); with a single
+      # TargetFramework the SDK resolves the framework by itself and the flag could
+      # be dropped. It is kept on purpose: it makes the published TFM a stated fact
+      # in the step log instead of an inferred default, and a csproj that ever drifts
+      # off net11.0 fails this step loudly (the project does not target the named
+      # framework) instead of quietly publishing something else that the smoke steps
+      # below would then run in place of the thing CI claims to validate.
       - name: AOT publish validation (PicoMarkdown.Sample)
-        run: dotnet publish samples/PicoMarkdown.Sample/PicoMarkdown.Sample.csproj -c Release -f net10.0 -r ${{ matrix.rid }} -p:PublishAot=true
+        run: dotnet publish samples/PicoMarkdown.Sample/PicoMarkdown.Sample.csproj -c Release -f net11.0 -r ${{ matrix.rid }} -p:PublishAot=true
 
       - name: AOT publish validation (PicoMermaid.Sample)
-        run: dotnet publish samples/PicoMermaid.Sample/PicoMermaid.Sample.csproj -c Release -f net10.0 -r ${{ matrix.rid }} -p:PublishAot=true
+        run: dotnet publish samples/PicoMermaid.Sample/PicoMermaid.Sample.csproj -c Release -f net11.0 -r ${{ matrix.rid }} -p:PublishAot=true
 
       - name: AOT publish validation (PicoTui.Sample)
-        run: dotnet publish samples/PicoTui.Sample/PicoTui.Sample.csproj -c Release -f net10.0 -r ${{ matrix.rid }} -p:PublishAot=true
+        run: dotnet publish samples/PicoTui.Sample/PicoTui.Sample.csproj -c Release -f net11.0 -r ${{ matrix.rid }} -p:PublishAot=true
 
       # PicoHtmx.Sample publishes against the same published PicoNode packages
       # every other step uses, so no sibling-source switch is needed. (A
@@ -163,7 +168,7 @@ jobs:
       # a global property and would flow into PicoNode's netstandard2.0
       # source-generator projects, NETSDK1207.)
       - name: AOT publish validation (PicoHtmx.Sample)
-        run: dotnet publish samples/PicoHtmx.Sample/PicoHtmx.Sample.csproj -c Release -f net10.0 -r ${{ matrix.rid }} -p:PublishAot=true
+        run: dotnet publish samples/PicoHtmx.Sample/PicoHtmx.Sample.csproj -c Release -f net11.0 -r ${{ matrix.rid }} -p:PublishAot=true
 
       # (Removed, lane NOLOCK: "Lock graph guard (after AOT publishes)".) Same reason as
       # the build/test guard above: the publish rewrites a local, gitignored record, so

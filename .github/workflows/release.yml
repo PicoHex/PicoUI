@@ -133,10 +133,13 @@ jobs:
             name=$(basename "$pkg")
             nuspec=$(unzip -p "$pkg" '*.nuspec')
             declared=""
-            # A multi-target package declares each sibling dependency once per TFM
-            # group (net10.0 + net11.0 -> two <dependency> lines), so the check must
-            # be per-line: folding the matches into one string yields
-            # "2026.11.0\n2026.11.0" and can never equal VERSION.
+            # These packages now target a single TFM, so each sibling dependency
+            # appears in exactly ONE <dependency> line and a comparison folded into
+            # a single string would happen to work. The check stays per-line anyway:
+            # that is what lets a mismatch name the targetFramework of the group it
+            # came from, and it keeps working unchanged if a second target group is
+            # ever added back (folding two versions there yields
+            # "2026.11.0\n2026.11.0", which can never equal VERSION).
             tfm="(no targetFramework)"
             while IFS= read -r line; do
               case "$line" in

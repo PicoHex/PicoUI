@@ -25,7 +25,8 @@ PicoAgent/
 
 **Hard constraints**
 
-- .NET 10, NativeAOT, full trimming, zero reflection
+- .NET 11 (net11.0 - the only TFM; this spec was first written against .NET 10),
+  NativeAOT, full trimming, zero reflection
 - Zero third-party runtime dependencies (pure P/Invoke to OS APIs only)
 - One pattern everywhere: *draw into a cell buffer, diff it out*
 

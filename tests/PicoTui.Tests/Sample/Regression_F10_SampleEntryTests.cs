@@ -85,7 +85,7 @@ public sealed class Regression_F10_SampleEntryTests
     {
         var csproj = SampleCsproj();
         await Assert.That(csproj).Contains("PicoTui.csproj");
-        await Assert.That(csproj).Contains("net10.0");
+        await Assert.That(csproj).Contains("net11.0");
     }
 }
 

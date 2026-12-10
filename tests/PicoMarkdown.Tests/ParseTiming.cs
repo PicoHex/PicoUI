@@ -8,8 +8,13 @@ namespace PicoMarkdown.Tests;
 /// An absolute WALL-CLOCK BUDGET ("200 KB must parse in 500 ms") is not a property of
 /// the parser — it is a property of the machine that ran it. On the win-arm64 CI leg
 /// the same 200 KB input that costs 2.7 ms on a desktop measured 743-768 ms, so a
-/// 500 ms budget went red while the algorithm was perfectly linear (the net11.0 leg
-/// of the very same job passed). A budget cannot tell "slow runner" from
+/// 500 ms budget went red while the algorithm was perfectly linear. The proof sat
+/// inside that single job: while these projects still multi-targeted, the red leg and
+/// a green one ran side by side over the SAME sources and the SAME bytes, differing
+/// only in runtime, and the net11.0 leg passed where the other failed. The variable
+/// was the runner, not the parser. (That side-by-side comparison is history now that
+/// this repository targets net11.0 only — but the net11.0 leg was the green one, and
+/// it is the one that still ships.) A budget cannot tell "slow runner" from
 /// "quadratic parser"; a comparison can.
 /// </para>
 /// <para>
