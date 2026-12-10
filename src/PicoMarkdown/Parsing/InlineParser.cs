@@ -138,7 +138,7 @@ internal static class InlineParser
                 if (end > i + 2)
                 {
                     FlushText(nodes, buffer);
-                    nodes.Add(new StrikeThrough(Parse(text[(i + 2)..end], depth + 1)));
+                    nodes.Add(new StrikeThrough(ParseEmphasis(text[(i + 2)..end], depth)));
                     i = end + 1;
                     continue;
                 }
@@ -150,7 +150,7 @@ internal static class InlineParser
                 if (end > i)
                 {
                     FlushText(nodes, buffer);
-                    nodes.Add(new Bold(Parse(text[(i + 2)..end], depth + 1)));
+                    nodes.Add(new Bold(ParseEmphasis(text[(i + 2)..end], depth)));
                     i = end + 1;
                     continue;
                 }
@@ -162,7 +162,7 @@ internal static class InlineParser
                 if (end > i + 1)
                 {
                     FlushText(nodes, buffer);
-                    nodes.Add(new Italic(Parse(text[(i + 1)..end], depth + 1)));
+                    nodes.Add(new Italic(ParseEmphasis(text[(i + 1)..end], depth)));
                     i = end;
                     continue;
                 }
@@ -172,6 +172,56 @@ internal static class InlineParser
         }
         FlushText(nodes, buffer);
         return nodes;
+    }
+
+    /// <summary>
+    /// The children of an <see cref="Italic"/>, <see cref="Bold"/> or <see cref="StrikeThrough"/>
+    /// node whose content is plain prose.
+    /// <para>
+    /// Content carrying none of <see cref="ParseTriggers"/> can only produce one <see cref="Text"/>
+    /// holding the whole run: the loop above would append every character to its
+    /// <see cref="StringBuilder"/> and flush once, at the end. Recursing to learn that costs a
+    /// <see cref="List{T}"/> with its backing array plus a <see cref="StringBuilder"/> — ~248 B per
+    /// emphasis pair, to carry one or two bytes — so this path builds that single child directly.
+    /// </para>
+    /// <para>
+    /// Everything else recurses, so the grammar does not move: a content string with no trigger is
+    /// exactly a content string whose recursive parse is <c>[new Text(content)]</c> — and that holds
+    /// at every depth, because the depth guard's answer for such content is that same single node.
+    /// </para>
+    /// </summary>
+    private static IReadOnlyList<InlineNode> ParseEmphasis(string content, int depth) =>
+        content.Length > 0 && content.AsSpan().IndexOfAny(ParseTriggers) < 0
+            ? new SingleChild(new Text(content))
+            : Parse(content, depth + 1);
+
+    /// <summary>
+    /// Every character <see cref="Parse"/> treats specially: <c>\</c> (escape), <c>\n</c> (line
+    /// break), <c>`</c> (code span), <c>[</c> (link or image — a <c>!</c> only counts together with
+    /// a following <c>[</c>), and the three emphasis delimiters <c>*</c>, <c>_</c> and <c>~</c>. A
+    /// content string free of all seven is plain text by construction.
+    /// </summary>
+    private const string ParseTriggers = "*_~[`\\\n";
+
+    /// <summary>
+    /// A read-only one-element list — the whole children list of a plain emphasis node. Compared by
+    /// reference, exactly like the <see cref="List{T}"/> it stands in for (a record compares
+    /// <c>Children</c> by reference, and this type adds no value equality).
+    /// </summary>
+    private sealed class SingleChild(InlineNode only) : IReadOnlyList<InlineNode>
+    {
+        public InlineNode this[int index] =>
+            index == 0 ? only : throw new ArgumentOutOfRangeException(nameof(index));
+
+        public int Count => 1;
+
+        public IEnumerator<InlineNode> GetEnumerator()
+        {
+            yield return only;
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() =>
+            GetEnumerator();
     }
 
     private static bool IsEscapable(char c) => c is '*' or '_' or '`' or '[' or ']' or '~' or '\\';
