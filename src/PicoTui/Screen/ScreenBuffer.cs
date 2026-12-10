@@ -52,6 +52,30 @@ public sealed class ScreenBuffer
     /// </summary>
     public Line GetLine(int row) => _lines[row];
 
+    /// <summary>
+    /// Prepares this buffer as a whole-frame draw target of the given geometry,
+    /// allocating only when the geometry actually changed. Unlike
+    /// <see cref="Resize"/> the cells it held before are <b>not</b> preserved:
+    /// <see cref="ScreenRenderer"/> assigns every cell of every row, so the old
+    /// image would be overwritten cell by cell anyway, and preserving it would cost
+    /// a copy of the whole grid on every frame (38.9 KB at 80×24 — the OPT-C
+    /// regression). A fresh allocation is blank, so a resized target never shows a
+    /// stale cell either.
+    /// </summary>
+    internal void PrepareAsDrawTarget(int rows, int cols)
+    {
+        if (_lines.Length == rows && (rows == 0 || _lines[0].Width == cols))
+            return;
+        var next = new Line[rows];
+        for (var r = 0; r < rows; r++)
+        {
+            var cells = new Cell[cols];
+            Array.Fill(cells, Cell.Blank);
+            next[r] = new Line { Cells = cells };
+        }
+        _lines = next;
+    }
+
     public ScreenBuffer CopyForDiff()
     {
         var copy = new ScreenBuffer();

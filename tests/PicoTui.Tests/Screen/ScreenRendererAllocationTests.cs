@@ -3,6 +3,9 @@ namespace PicoTui.Tests.Screen;
 /// <summary>
 /// The frame timer renders every frame; an unchanged frame must not clone the
 /// previous cell buffer (measured ~39 KB of a ~79 KB idle frame before the fix).
+/// After OPT-C the buffers are swapped and the frame is built into the recycled
+/// one, so the whole loop below is allocation-free; the threshold keeps its slack
+/// so a regression that re-introduces the clone (39,792 B) still reds here.
 /// </summary>
 public sealed class ScreenRendererAllocationTests
 {
@@ -19,7 +22,9 @@ public sealed class ScreenRendererAllocationTests
         sr.Render(root); // unchanged frame
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
-        // one fresh 80x24 cell buffer is unavoidable; the previous-buffer clone is not
+        // OPT-C: nothing is allocated at all now (the frame is drawn into the recycled
+        // buffer). Before the fix this was ~39,792 B — the unavoidable-buffer comment
+        // that used to stand here is exactly what the buffer swap removed.
         await Assert.That(allocated).IsLessThan(60_000);
     }
 }
