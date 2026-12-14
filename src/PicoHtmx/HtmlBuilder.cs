@@ -303,6 +303,13 @@ public static class H
 
     private static string StripUrlNoise(string raw)
     {
+        // Fast path: nothing to drop and nothing to trim, so the result IS the caller's own
+        // string and a clean URL costs no allocation at all. Every rendered href/src used
+        // to be rebuilt through a StringBuilder plus a ToString copy first — 112 B to hand
+        // back the very string it was given.
+        if (IsUrlNoiseFree(raw))
+            return raw;
+
         var sb = new StringBuilder(raw.Length);
         foreach (var c in raw)
         {
@@ -314,6 +321,22 @@ public static class H
             sb.Append(c);
         }
         return sb.ToString().Trim();
+    }
+
+    /// <summary>True when <see cref="StripUrlNoise"/> would return its argument unchanged:
+    /// no character it drops, and no whitespace at either end for the final <c>Trim()</c> to
+    /// remove. Whitespace INSIDE the URL is content and survives both steps, so it does not
+    /// disqualify the fast path.</summary>
+    private static bool IsUrlNoiseFree(string raw)
+    {
+        if (raw.Length > 0 && (char.IsWhiteSpace(raw[0]) || char.IsWhiteSpace(raw[^1])))
+            return false;
+        foreach (var c in raw)
+        {
+            if (c < 0x20 || c == 0x7f)
+                return false;
+        }
+        return true;
     }
 
     private static bool IsSchemeToken(ReadOnlySpan<char> scheme)
@@ -361,22 +384,252 @@ public static class H
         return TagCore<object>(name, content.Value, attrs);
     }
 
+    /// <summary>Characters the stack buffer holds before an element falls back to
+    /// <see cref="StringBuilder"/>. Comfortably above the element shapes a page actually
+    /// contains (a card <c>div</c> with four attributes is ~80), small enough that nesting
+    /// one element per frame cannot exhaust the stack. It is a THRESHOLD and never a limit:
+    /// the fallback emits the same bytes for any size.</summary>
+    private const int StackRenderChars = 512;
+
     private static string TagCore<T>(string name, string? content, T? attrs)
         where T : class
     {
-        var sb = new StringBuilder();
-        sb.Append('<').Append(name);
-        AppendAttributes(sb, attrs);
         // Null OR empty content means "no content": a void element must self-close.
         // Emitting the paired form produced <br></br> — and an end tag for a void
         // element is not ignored by HTML parsers, it is a SECOND start tag, so
         // H.Raw(null)/H.Raw("") silently rendered an extra break (and an extra
         // <img> request). Non-void elements keep the normal pair (<div></div>).
-        if (string.IsNullOrEmpty(content) && VoidElements.Contains(name))
+        // A null tag name is nonsense markup, but the old writer emitted `<>x</>` for it
+        // (StringBuilder.Append(null) writes nothing) rather than throwing: keep that.
+        name ??= "";
+
+        var selfClose = string.IsNullOrEmpty(content) && VoidElements.Contains(name);
+
+        // No attributes: the exact length is known before a character is written, so the
+        // result string is the ONLY allocation this element makes.
+        if (attrs is null)
+            return RenderBareElement(name, content, selfClose);
+
+        // Attributes carry their own lengths, and those can only be measured by enumerating
+        // them: write once into the stack buffer and materialise with a single copy. A
+        // content longer than the whole buffer can never fit, so it skips straight to the
+        // fallback instead of reflecting for nothing.
+        if (content is { Length: > StackRenderChars })
+            return RenderElementSlow(name, content, selfClose, attrs);
+
+        Span<char> buffer = stackalloc char[StackRenderChars];
+        if (TryRenderElement(buffer, name, content, selfClose, attrs, out var length))
+            return new string(buffer[..length]);
+        return RenderElementSlow(name, content, selfClose, attrs);
+    }
+
+    /// <summary>Writes an element that has no attributes into a buffer that is exactly its
+    /// size — one allocation, filled in place, no builder and no intermediate copy.
+    /// <para>Before this, every element paid for a <see cref="StringBuilder"/>, its 16-char
+    /// chunk array (doubled as the tag filled) and the whole-value copy <c>ToString()</c>
+    /// makes: 152 B to emit the 12 bytes of <c>&lt;div&gt;x&lt;/div&gt;</c>.</para></summary>
+    private static string RenderBareElement(string name, string? content, bool selfClose)
+    {
+        if (selfClose)
+        {
+            // `<name />`
+            return string.Create(
+                name.Length + 4,
+                name,
+                static (dst, tag) =>
+                {
+                    dst[0] = '<';
+                    tag.CopyTo(dst[1..]);
+                    var end = tag.Length + 1;
+                    dst[end] = ' ';
+                    dst[end + 1] = '/';
+                    dst[end + 2] = '>';
+                }
+            );
+        }
+
+        // `<name>` content `</name>`
+        return string.Create(
+            (name.Length * 2) + (content?.Length ?? 0) + 5,
+            (name, content),
+            static (dst, state) =>
+            {
+                dst[0] = '<';
+                state.name.CopyTo(dst[1..]);
+                var end = state.name.Length + 1;
+                dst[end++] = '>';
+                if (state.content is not null)
+                {
+                    state.content.CopyTo(dst[end..]);
+                    end += state.content.Length;
+                }
+                dst[end++] = '<';
+                dst[end++] = '/';
+                state.name.CopyTo(dst[end..]);
+                end += state.name.Length;
+                dst[end] = '>';
+            }
+        );
+    }
+
+    /// <summary>Renders an element WITH attributes into <paramref name="buffer"/>, and
+    /// reports <see langword="false"/> — with nothing usable written — when it does not fit.
+    /// Bounds are checked as it writes, so an unexpected length can only cost the fallback,
+    /// never an out-of-range write.</summary>
+    private static bool TryRenderElement<T>(
+        Span<char> buffer,
+        string name,
+        string? content,
+        bool selfClose,
+        T attrs,
+        out int length
+    )
+        where T : class
+    {
+        var writer = new SpanWriter(buffer);
+        writer.Append('<');
+        writer.Append(name);
+        AppendAttributes(ref writer, attrs);
+        if (selfClose)
+        {
+            writer.Append(' ');
+            writer.Append('/');
+            writer.Append('>');
+        }
+        else
+        {
+            writer.Append('>');
+            writer.Append(content);
+            writer.Append('<');
+            writer.Append('/');
+            writer.Append(name);
+            writer.Append('>');
+        }
+        length = writer.Length;
+        return writer.Fits;
+    }
+
+    /// <summary>The unbounded path: the same bytes, built in a <see cref="StringBuilder"/>
+    /// for an element too large for the stack buffer. It is the original implementation,
+    /// kept because correctness must not depend on a size guess.</summary>
+    private static string RenderElementSlow<T>(
+        string name,
+        string? content,
+        bool selfClose,
+        T attrs
+    )
+        where T : class
+    {
+        var sb = new StringBuilder();
+        sb.Append('<').Append(name);
+        var sink = new StringBuilderSink(sb);
+        AppendAttributes(ref sink, attrs);
+        if (selfClose)
             sb.Append(" />");
         else
             sb.Append('>').Append(content).Append("</").Append(name).Append('>');
         return sb.ToString();
+    }
+
+    /// <summary>Where rendered characters go. There are exactly two destinations — the
+    /// stack buffer of <see cref="SpanWriter"/> and the <see cref="StringBuilder"/> of
+    /// <see cref="StringBuilderSink"/> — and the attribute loop is written ONCE against this
+    /// interface: duplicated loops are how a fast path and its fallback start emitting
+    /// different bytes.</summary>
+    private interface ICharSink
+    {
+        void Append(char value);
+
+        void Append(string? value);
+
+        /// <summary>Appends the RENDERED attribute name: the property name with
+        /// <c>_</c> mapped to <c>-</c>, and <c>@class</c> as <c>class</c>.</summary>
+        void AppendAttributeName(string name);
+    }
+
+    /// <summary>The stack-buffer destination. Every write is bounds-checked; once the buffer
+    /// is full the writer latches <see cref="Fits"/> to <see langword="false"/> and stops,
+    /// and the caller falls back to <see cref="StringBuilderSink"/>.</summary>
+    private ref struct SpanWriter : ICharSink
+    {
+        private readonly Span<char> _buffer;
+        private int _length;
+        private bool _fits;
+
+        public SpanWriter(Span<char> buffer)
+        {
+            _buffer = buffer;
+            _length = 0;
+            _fits = true;
+        }
+
+        /// <summary>Characters written so far (meaningless once <see cref="Fits"/> is
+        /// false).</summary>
+        public readonly int Length => _length;
+
+        /// <summary>False once anything failed to fit.</summary>
+        public readonly bool Fits => _fits;
+
+        public void Append(char value)
+        {
+            if (!_fits)
+                return;
+            if (_length == _buffer.Length)
+            {
+                _fits = false;
+                return;
+            }
+            _buffer[_length++] = value;
+        }
+
+        public void Append(string? value)
+        {
+            // A null content is "no content", exactly as StringBuilder.Append(null) is.
+            if (!_fits || string.IsNullOrEmpty(value))
+                return;
+            if (value.Length > _buffer.Length - _length)
+            {
+                _fits = false;
+                return;
+            }
+            value.CopyTo(_buffer[_length..]);
+            _length += value.Length;
+        }
+
+        public void AppendAttributeName(string name)
+        {
+            if (!_fits)
+                return;
+            if (name is "class" or "@class")
+            {
+                Append("class");
+                return;
+            }
+            if (name.Length > _buffer.Length - _length)
+            {
+                _fits = false;
+                return;
+            }
+            foreach (var c in name)
+                _buffer[_length++] = c == '_' ? '-' : c;
+        }
+    }
+
+    /// <summary>The <see cref="StringBuilder"/> destination, used for an element larger than
+    /// the stack buffer. It renders the same bytes as <see cref="SpanWriter"/> because both
+    /// are driven by the one attribute loop.</summary>
+    private struct StringBuilderSink : ICharSink
+    {
+        private readonly StringBuilder _sb;
+
+        public StringBuilderSink(StringBuilder sb) => _sb = sb;
+
+        public void Append(char value) => _sb.Append(value);
+
+        public void Append(string? value) => _sb.Append(value);
+
+        public void AppendAttributeName(string name) =>
+            _sb.Append(name is "class" or "@class" ? "class" : name.Replace('_', '-'));
     }
 
     private static void ThrowIfObjectTypedAttrs(object? attrs)
@@ -484,27 +737,96 @@ public static class H
     public static string A<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] T
     >(string text, string href, T? attrs = null)
-        where T : class => ACore(E(text), href, BuildAttrString(attrs));
+        where T : class => ACore(E(text), href, attrs);
 
     public static string A<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] T
     >(RawHtml text, string href, T? attrs = null)
-        where T : class => ACore(text.Value, href, BuildAttrString(attrs));
+        where T : class => ACore(text.Value, href, attrs);
 
     public static string A(string text, string href, object? attrs = null)
     {
         ThrowIfObjectTypedAttrs(attrs);
-        return ACore(E(text), href, BuildAttrString(attrs));
+        return ACore(E(text), href, attrs);
     }
 
     public static string A(RawHtml text, string href, object? attrs = null)
     {
         ThrowIfObjectTypedAttrs(attrs);
-        return ACore(text.Value, href, BuildAttrString(attrs));
+        return ACore(text.Value, href, attrs);
     }
 
-    private static string ACore(string escapedText, string href, string attrStr) =>
-        $"<a href=\"{E(Url(href))}\"{attrStr}>{escapedText}</a>";
+    private static string ACore<T>(string escapedText, string href, T? attrs)
+        where T : class
+    {
+        var safeHref = E(Url(href));
+
+        // `<a href="` + href + `"` + attrs + `>` + text + `</a>`. Without attributes the
+        // length is exact up front, so the result string is filled in place; the
+        // interpolation this replaces paid for a handler buffer and a second copy.
+        if (attrs is null)
+        {
+            return string.Create(
+                safeHref.Length + escapedText.Length + 15,
+                (safeHref, escapedText),
+                static (dst, state) =>
+                {
+                    "<a href=\"".CopyTo(dst);
+                    var end = 9;
+                    state.safeHref.CopyTo(dst[end..]);
+                    end += state.safeHref.Length;
+                    dst[end++] = '"';
+                    dst[end++] = '>';
+                    state.escapedText.CopyTo(dst[end..]);
+                    end += state.escapedText.Length;
+                    dst[end++] = '<';
+                    dst[end++] = '/';
+                    dst[end++] = 'a';
+                    dst[end] = '>';
+                }
+            );
+        }
+
+        Span<char> buffer = stackalloc char[StackRenderChars];
+        if (TryRenderAnchor(buffer, safeHref, escapedText, attrs, out var length))
+            return new string(buffer[..length]);
+        return RenderAnchorSlow(safeHref, escapedText, attrs);
+    }
+
+    /// <summary>Renders an anchor with attributes into <paramref name="buffer"/>; false when
+    /// it does not fit, in which case <see cref="RenderAnchorSlow"/> takes over.</summary>
+    private static bool TryRenderAnchor<T>(
+        Span<char> buffer,
+        string safeHref,
+        string escapedText,
+        T attrs,
+        out int length
+    )
+        where T : class
+    {
+        var writer = new SpanWriter(buffer);
+        writer.Append("<a href=\"");
+        writer.Append(safeHref);
+        writer.Append('"');
+        AppendAttributes(ref writer, attrs);
+        writer.Append('>');
+        writer.Append(escapedText);
+        writer.Append("</a>");
+        length = writer.Length;
+        return writer.Fits;
+    }
+
+    /// <summary>The unbounded anchor path: same bytes, <see cref="StringBuilder"/>.</summary>
+    private static string RenderAnchorSlow<T>(string safeHref, string escapedText, T attrs)
+        where T : class
+    {
+        var sb = new StringBuilder();
+        sb.Append("<a href=\"").Append(safeHref).Append('"');
+        var sink = new StringBuilderSink(sb);
+        AppendAttributes(ref sink, attrs);
+        sb.Append('>').Append(escapedText).Append("</a>");
+        return sb.ToString();
+    }
 
     public static string Input<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] T
@@ -558,7 +880,8 @@ public static class H
             + "[DynamicallyAccessedMembers(PublicProperties)] constraint at every call site; "
             + "the non-generic fallback accepts only null or caller-preserved types."
     )]
-    private static void AppendAttributes(StringBuilder sb, object? attrs)
+    private static void AppendAttributes<TSink>(ref TSink sink, object? attrs)
+        where TSink : ICharSink, allows ref struct
     {
         if (attrs is null)
             return;
@@ -567,47 +890,49 @@ public static class H
         foreach (var prop in attrType.GetProperties())
 #pragma warning restore IL2075
         {
-            var name = prop.Name switch
-            {
-                "class" => "class",
-                "@class" => "class",
-                _ => prop.Name.Replace('_', '-'),
-            };
             var raw = prop.GetValue(attrs);
             // HTML boolean attributes: present = true, absent = false.
             // Rendering false as "False" would still enable the attribute.
             if (raw is bool boolValue)
             {
                 if (boolValue)
-                    sb.Append(' ').Append(name).Append("=\"\"");
+                {
+                    sink.Append(' ');
+                    sink.AppendAttributeName(prop.Name);
+                    sink.Append("=\"\"");
+                }
                 continue;
             }
             // H.RawUrl: the caller has already vetted this URL, so the scheme whitelist is
             // skipped. Escaping is NOT skipped — trust covers the scheme, never breakout.
             if (raw is RawUrl rawUrl)
             {
-                sb.Append(' ').Append(name).Append("=\"").Append(E(rawUrl.Value)).Append('"');
+                sink.Append(' ');
+                sink.AppendAttributeName(prop.Name);
+                sink.Append("=\"");
+                sink.Append(E(rawUrl.Value));
+                sink.Append('"');
                 continue;
             }
-            var val = raw?.ToString();
+            // A string value IS its text; anything else (int, enum, …) is formatted. The
+            // `as string` check costs nothing and spares the common attribute a ToString call.
+            var val = raw as string ?? raw?.ToString();
+            if (val is null)
+                continue;
             // A URL-bearing attribute is sanitized HERE, whatever the entry point:
             // a bag value (new { href = ... }) bypassed H.Url and let
             // "javascript:alert(1)" straight into the document. The builders that
             // pre-sanitize (H.A/H.Script/H.Link/Layout.NavItem) are unaffected —
             // H.Url is idempotent.
-            if (val is not null && UrlAttributes.Contains(name))
+            // The gate keys off prop.Name, and that IS the rendered name for every name it
+            // can match: '_' renders as '-', and no gated name contains a '-'.
+            if (UrlAttributes.Contains(prop.Name))
                 val = Url(val);
-            if (val is not null)
-                sb.Append(' ').Append(name).Append("=\"").Append(E(val)).Append('"');
+            sink.Append(' ');
+            sink.AppendAttributeName(prop.Name);
+            sink.Append("=\"");
+            sink.Append(E(val));
+            sink.Append('"');
         }
-    }
-
-    private static string BuildAttrString(object? attrs)
-    {
-        if (attrs is null)
-            return "";
-        var sb = new StringBuilder();
-        AppendAttributes(sb, attrs);
-        return sb.ToString();
     }
 }
