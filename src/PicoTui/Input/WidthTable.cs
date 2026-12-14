@@ -2,14 +2,43 @@ namespace PicoTui.Input;
 
 public static class WidthTable
 {
+    /// <summary>
+    /// First code point that is not one column wide: below it no rune is a
+    /// combining mark, a format control or a wide glyph. Every table below starts
+    /// at or above U+0300, so one compare settles Latin text and lets ASCII — the
+    /// overwhelming majority of what a terminal draws — skip the range chains.
+    /// </summary>
+    private const int FirstNarrowCodePoint = 0x0300;
+
     public static int VisibleWidth(string s)
     {
-        var w = 0;
-        foreach (var r in s.EnumerateRunes())
+        // ASCII and the Latin-1 half are one cell each: one compare, no table.
+        // They are almost every string a terminal draws, so this loop is allowed
+        // to answer on its own; anything wider costs it one extra compare.
+        var i = 0;
+        while (i < s.Length && s[i] < FirstNarrowCodePoint)
+            i++;
+        var w = i;
+        for (; i < s.Length; i++)
         {
-            if (IsZeroWidth(r.Value))
+            var c = s[i];
+            if (c < FirstNarrowCodePoint)
+            {
+                w++;
                 continue;
-            w += IsWide(r.Value) ? 2 : 1;
+            }
+            if (char.IsHighSurrogate(c) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+            {
+                var pair = char.ConvertToUtf32(c, s[i + 1]);
+                if (!IsZeroWidthCore(pair))
+                    w += IsWideCore(pair) ? 2 : 1;
+                i++; // the low surrogate belongs to this rune
+                continue;
+            }
+            // a lone surrogate is not a code point: it counts one cell, exactly as
+            // the rune enumerator's U+FFFD replacement did
+            if (!IsZeroWidthCore(c))
+                w += IsWideCore(c) ? 2 : 1;
         }
         return w;
     }
@@ -24,7 +53,7 @@ public static class WidthTable
         var w = 0;
         foreach (var r in s.EnumerateRunes())
         {
-            if (IsZeroWidth(r.Value))
+            if (IsZeroWidthCore(r.Value))
                 continue;
             var cw = RuneColumns(r.Value);
             if (w + cw > max)
@@ -57,7 +86,7 @@ public static class WidthTable
             start = i;
         }
         // do not start the window on an orphaned mark/joiner: its base was cut off
-        while (start < runes.Length && IsZeroWidth(runes[start].Value))
+        while (start < runes.Length && IsZeroWidthCore(runes[start].Value))
             start++;
         var sb = new StringBuilder();
         for (var i = start; i < runes.Length; i++)
@@ -65,7 +94,27 @@ public static class WidthTable
         return sb.ToString();
     }
 
-    public static bool IsWide(int c) =>
+    /// <summary>
+    /// Wide runes (two cells). The table starts at U+1100, so everything narrower
+    /// — Latin letters, digits, punctuation — answers in a single compare.
+    /// </summary>
+    public static bool IsWide(int c) => c >= 0x1100 && IsWideCore(c);
+
+    /// <summary>Combining marks; the first such block is U+0300.</summary>
+    public static bool IsCombining(int c) => c >= FirstNarrowCodePoint && IsCombiningCore(c);
+
+    /// <summary>
+    /// Zero-width runes: combining marks plus the format controls that must not
+    /// consume a cell — joiners, zero-width spaces, LRM/RLM, word joiner, BOM and
+    /// the variation selectors (including the supplementary plane).
+    /// </summary>
+    public static bool IsZeroWidth(int c) => c >= FirstNarrowCodePoint && IsZeroWidthCore(c);
+
+    // The three Core chains below are the original tables, unchanged. Each is only
+    // reachable at or above the limit its public wrapper tests, so the hot path
+    // pays that compare once and no rune is ever tested twice.
+
+    private static bool IsWideCore(int c) =>
         c
             is >= 0x1100
                 and <= 0x115f
@@ -94,7 +143,7 @@ public static class WidthTable
                 or >= 0x20000
                 and <= 0x3fffd;
 
-    public static bool IsCombining(int c) =>
+    private static bool IsCombiningCore(int c) =>
         c
             is >= 0x0300
                 and <= 0x036f
@@ -105,13 +154,8 @@ public static class WidthTable
                 or >= 0xfe20
                 and <= 0xfe2f;
 
-    /// <summary>
-    /// Zero-width runes: combining marks plus the format controls that must not
-    /// consume a cell — joiners, zero-width spaces, LRM/RLM, word joiner, BOM and
-    /// the variation selectors (including the supplementary plane).
-    /// </summary>
-    public static bool IsZeroWidth(int c) =>
-        IsCombining(c)
+    private static bool IsZeroWidthCore(int c) =>
+        IsCombiningCore(c)
         || c is 0x200B or 0x200C or 0x200D or 0x200E or 0x200F or 0x2060 or 0xFEFF
         || c is >= 0xFE00 and <= 0xFE0F
         || c is >= 0xE0100 and <= 0xE01EF;
@@ -129,7 +173,7 @@ public static class WidthTable
         var w = 0;
         foreach (var r in s.EnumerateRunes())
         {
-            if (IsZeroWidth(r.Value))
+            if (IsZeroWidthCore(r.Value))
             {
                 sb.Append(r); // kept in the text: joiners/selectors belong to it
                 continue;
@@ -216,7 +260,8 @@ public static class WidthTable
 
     /// <summary>Columns for one rune: zero for format controls/marks, two for wide runes.</summary>
     private static int RuneColumns(int rune) =>
-        IsZeroWidth(rune) ? 0
-        : IsWide(rune) ? 2
+        rune < FirstNarrowCodePoint ? 1 // ASCII/Latin: one cell, one compare
+        : IsZeroWidthCore(rune) ? 0
+        : IsWideCore(rune) ? 2
         : 1;
 }
