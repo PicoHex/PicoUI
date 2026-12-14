@@ -16,4 +16,12 @@
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="" Visible="false" />
   </ItemGroup>
+
+  <!-- The tests hold a frozen copy of the renderer as it stood before the
+       one-pass rewrite, so they compare against it: that is why the width
+       helpers are visible to them. Verification only — no consumer of the
+       package can see an internal. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="PicoMermaid.Tests" />
+  </ItemGroup>
 </Project>
