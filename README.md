@@ -54,6 +54,10 @@ which has a test that fails when it is broken.
 | `Markdown.Parse` | An emphasis pair whose content holds no parser trigger (backslash, newline, backtick, `[`, `*`, `_`, `~`) builds its single `Text` child directly: no `List`, no `StringBuilder`, no recursion. The AST is byte-identical either way. |
 | `AnsiEncoder.EncodeLine` | One pass straight into the result buffer: no string per character (`Rune.TryEncodeToUtf16` into a stack span), no intermediate list per style change. |
 | `ScreenRenderer.Render` | Frame buffers are **swapped, not cloned**; a steady-state frame allocates nothing for the grid. Every cell is written each frame, so a recycled buffer cannot show a stale cell. |
+| `WidthTable` (column math) | A rune below `U+0300` — every ASCII character — costs **one comparison**; the wide/combining/zero-width range chains run only above it. The result is unchanged for all 1,112,064 code points, and a test sweeps all of them. |
+| `BlockParser` | A line is a `ReadOnlySpan<char>` view over the source, never a `string`: a string is materialised only where the AST stores one. |
+| `Mermaid.Render` | One pass over the diagram: no per-line `string[]`, no intermediate trim strings, and a row's display width is computed once rather than once per scan. |
+| `H.Tag` / `H.Div` | The common element shape is written once into a string of known length — no growing `StringBuilder` chunk, no `ToString()` copy. |
 
 The measuring protocol matters as much as the code. These paths are small enough that
 tier-0 JIT code can hide - or invent - a 5x difference, and on .NET 11 tier-1 promotion
