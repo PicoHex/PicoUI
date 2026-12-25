@@ -19,9 +19,9 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Third-party, <major>.<minor>.<patch>: float the patch segment. TUnit's
-         minor line (1.83) is its compatibility promise, so 1.83.* moves only
+         minor line (1.95) is its compatibility promise, so 1.95.* moves only
          the fixes inside that line. -->
-    <PackageVersion Include="TUnit" Version="1.83.*" />
+    <PackageVersion Include="TUnit" Version="1.95.*" />
   </ItemGroup>
   <ItemGroup>
     <!-- Floating rule, the only authoritative one: float the LAST segment,
@@ -40,15 +40,15 @@
          says that change is not a breaking public API change, and the gate is
          the build, because the float only moves inside a deps-refresh PR
          (re-evaluate plus a full locked CI run), never silently mid-run. -->
-    <PackageVersion Include="PicoJetson" Version="2026.13.*" />
+    <PackageVersion Include="PicoJetson" Version="2026.20.*" />
     <!-- PicoHtmx links PicoNode.Http + PicoNode.Web, always as packages: this
          is the only path they are consumed by, so these two entries always
          apply and always appear in src/PicoHtmx/packages.lock.json. -->
-    <PackageVersion Include="PicoNode.Http" Version="2026.6.*" />
-    <PackageVersion Include="PicoNode.Web" Version="2026.6.*" />
+    <PackageVersion Include="PicoNode.Http" Version="2026.7.*" />
+    <PackageVersion Include="PicoNode.Web" Version="2026.7.*" />
     <!-- PicoHtmx.Sample runs on a full PicoWeb app (WebApp/WebServer); the
          PicoHtmx module itself deliberately does not reference PicoWeb. -->
-    <PackageVersion Include="PicoWeb" Version="2026.6.*" />
+    <PackageVersion Include="PicoWeb" Version="2026.7.*" />
   </ItemGroup>
   <PropertyGroup>
     <!-- Sibling PicoUI modules consumed as packages when
