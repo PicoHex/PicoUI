@@ -19,9 +19,9 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Third-party, <major>.<minor>.<patch>: float the patch segment. TUnit's
-         minor line (1.95) is its compatibility promise, so 1.95.* moves only
+         minor line (1.96) is its compatibility promise, so 1.96.* moves only
          the fixes inside that line. -->
-    <PackageVersion Include="TUnit" Version="1.95.*" />
+    <PackageVersion Include="TUnit" Version="1.96.*" />
   </ItemGroup>
   <ItemGroup>
     <!-- Floating rule, the only authoritative one: float the LAST segment,
@@ -55,15 +55,16 @@
          UseProjectReferences=false (release pack path). The version must be the
          one being released, not a constant: a literal here is baked into the
          nuspec of the package that depends on the sibling, so a tag other than
-         2026.9.0 would publish a package whose dependency resolves to a stale
+         2026.12.1 would publish a package whose dependency resolves to a stale
          sibling DLL with every pipeline stage green.
          Release packs inject -p:PicoMarkdownVersion=<tag> -p:PicoMermaidVersion=<tag>
          (.github/workflows/release.yml, tools/release-build.sh); the defaults
-         below keep local development on the last published siblings.
+         below keep local development on the last published siblings, which are
+         2026.12.1 as of this edit.
          Exempt from the float above: the release pack injects the version it is
          publishing, so a float here would be overwritten by the tag anyway. -->
-    <PicoMarkdownVersion Condition="'$(PicoMarkdownVersion)' == ''">2026.9.0</PicoMarkdownVersion>
-    <PicoMermaidVersion Condition="'$(PicoMermaidVersion)' == ''">2026.9.0</PicoMermaidVersion>
+    <PicoMarkdownVersion Condition="'$(PicoMarkdownVersion)' == ''">2026.12.1</PicoMarkdownVersion>
+    <PicoMermaidVersion Condition="'$(PicoMermaidVersion)' == ''">2026.12.1</PicoMermaidVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="PicoMarkdown" Version="$(PicoMarkdownVersion)" />
